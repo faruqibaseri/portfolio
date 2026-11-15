@@ -1060,20 +1060,23 @@
             <form class="bg-light p-4 p-md-5 contact-form" id="contact_me">
 				<p class="ftco-animate fadeInUp ftco-animated mb-4" style="font-size: 35px;font-weight: 500;text-align: center;line-height: 70px;">Get in Touch!</p>
               <div class="form-group">
-                <input type="text" class="form-control" id="name" placeholder="Your Name" required>
+                <input type="text" class="form-control" id="name" name="name" placeholder="Your Name" required>
               </div>
               <div class="form-group">
-                <input type="text" class="form-control" id="email" placeholder="Your Email" required>
+                <input type="email" class="form-control" id="email" name="email" placeholder="Your Email" required>
               </div>
               <div class="form-group">
-                <input type="text" class="form-control" id="subject" placeholder="Subject" required>
+                <input type="text" class="form-control" id="subject" name="subject" placeholder="Subject" required>
               </div>
               <div class="form-group">
                 <textarea name="message" cols="30" rows="7" id="message" class="form-control" placeholder="Message" required></textarea>
               </div>
+              <!-- Spam trap: hidden from people, bots fill it in -->
+              <input type="text" name="_honey" id="contact_honey" style="display:none" tabindex="-1" autocomplete="off">
               <div class="form-group">
-                <input type="submit" class="btn btn-primary py-3 px-5">
+                <input type="submit" class="btn btn-primary py-3 px-5" id="contact_submit" value="Send Message">
               </div>
+              <p id="contact_status" style="display:none; margin:0; font-size:15px;"></p>
             </form>
           
           </div>
@@ -1153,31 +1156,80 @@
 
 
  <script>
-    const { createClient } = supabase;
+    const createClient = (typeof supabase !== "undefined") ? supabase.createClient : null;
     const SUPABASE_URL = "https://fnhvbqjmbpmrhwvrhhvq.supabase.co";
     const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZuaHZicWptYnBtcmh3dnJoaHZxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjkyNjQxNDQsImV4cCI6MjA4NDg0MDE0NH0.sUzNVcHDt6j4zs8Y1VOH6dmQVc0yVjPDb2GUhAf8Jys";
 
-    const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    const db = createClient ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
 
-    document.getElementById("contact_me").addEventListener("submit", async (e) => {
+    // Where contact-form notifications are emailed (via FormSubmit, no account needed).
+    // The very first submission sends an activation email to this address: click
+    // "Activate Form" in it once, and every message after that arrives in your inbox.
+    const NOTIFY_EMAIL = "faruqibinbaseri@gmail.com";
+
+    const contactForm = document.getElementById("contact_me");
+    const contactBtn = document.getElementById("contact_submit");
+    const contactStatus = document.getElementById("contact_status");
+
+    function showContactStatus(text, ok) {
+      contactStatus.textContent = text;
+      contactStatus.style.color = ok ? "#28a745" : "#dc3545";
+      contactStatus.style.display = "block";
+    }
+
+    contactForm.addEventListener("submit", async (e) => {
       e.preventDefault();
 
-      const name = document.getElementById("name").value;
-      const email = document.getElementById("email").value;
-	  const subject = document.getElementById("subject").value;
-      const message = document.getElementById("message").value;
+      // Bots fill in the hidden field; silently ignore them.
+      if (document.getElementById("contact_honey").value) return;
 
-      const { error } = await db.from("contact_me").insert([
-        { name, email, subject, message }
-      ]);
+      const name = document.getElementById("name").value.trim();
+      const email = document.getElementById("email").value.trim();
+      const subject = document.getElementById("subject").value.trim();
+      const message = document.getElementById("message").value.trim();
 
-      if (error) {
-        alert("Error: " + error.message);
-        console.error(error);
+      contactBtn.disabled = true;
+      contactBtn.value = "Sending...";
+      contactStatus.style.display = "none";
+
+      // 1. Save a copy in Supabase (your message archive)
+      const saveToDb = (async () => {
+        if (!db) throw new Error("Supabase not loaded");
+        const { error } = await db.from("contact_me").insert([{ name, email, subject, message }]);
+        if (error) throw error;
+      })();
+
+      // 2. Email you a notification (reply-to is set to the sender's email)
+      const notify = fetch("https://formsubmit.co/ajax/" + NOTIFY_EMAIL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify({
+          _subject: "New portfolio message: " + subject,
+          _template: "table",
+          _captcha: "false",
+          name: name,
+          email: email,
+          subject: subject,
+          message: message
+        })
+      }).then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || String(data.success) !== "true") throw new Error(data.message || "Email failed");
+      });
+
+      const [dbResult, mailResult] = await Promise.allSettled([saveToDb, notify]);
+      if (dbResult.status === "rejected") console.error("Supabase:", dbResult.reason);
+      if (mailResult.status === "rejected") console.error("FormSubmit:", mailResult.reason);
+
+      if (dbResult.status === "fulfilled" || mailResult.status === "fulfilled") {
+        showContactStatus("Thank you! Your message has been sent. I'll get back to you soon.", true);
+        contactForm.reset();
       } else {
-        alert("We've received your message. Thank you!");
-        document.getElementById("contact_me").reset();
+        showContactStatus("Sorry, something went wrong. Please email me directly at " + NOTIFY_EMAIL + ".", false);
       }
+
+      contactBtn.disabled = false;
+      contactBtn.value = "Send Message";
     });
   </script>
 
