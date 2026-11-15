@@ -6,6 +6,21 @@ $(document).ready(function() {
         layoutMode: 'fitRows' // Use 'masonry' if images have different heights
     });
 
+    // Re-calculate the grid once pictures have loaded, otherwise Isotope
+    // positions items before it knows their real height and they overlap.
+    // main.js bundles the old Isotope v1 (method "reLayout"), which overrides
+    // isotope.min.js v3 (method "layout"), so use whichever one is active.
+    var layoutMethod = ($.Isotope && $.Isotope.prototype.reLayout) ? 'reLayout' : 'layout';
+    var layoutTimer;
+    function relayout() {
+        clearTimeout(layoutTimer);
+        layoutTimer = setTimeout(function() { $grid.isotope(layoutMethod); }, 50);
+    }
+    $grid.find('img').each(function() {
+        if (!this.complete) $(this).one('load error', relayout);
+    });
+    $(window).on('load resize', relayout);
+
     // 2. Bind filter button click
     $('.filter-button-group').on( 'click', 'button', function() {
         var filterValue = $(this).attr('data-filter');
