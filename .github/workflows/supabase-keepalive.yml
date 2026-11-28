@@ -1,12 +1,12 @@
 # Keeps the free Supabase project (used by the contact form) from being
-# paused for inactivity. Supabase pauses free projects after ~7 days with no
-# activity, so this sends one small database request every 3 days.
+# paused for inactivity. Supabase pauses free projects that show low activity
+# over 7 days, so this touches the database, auth and storage once a day.
 name: Keep Supabase awake
 
 on:
   schedule:
-    - cron: "17 2 */3 * *"   # every 3 days at 02:17 UTC (10:17 am Malaysia time)
-  workflow_dispatch:          # lets you run it manually from the Actions tab
+    - cron: "17 2 * * *"   # daily at 02:17 UTC (10:17 am Malaysia time)
+  workflow_dispatch:        # lets you run it manually from the Actions tab
 
 permissions:
   contents: read
@@ -15,20 +15,31 @@ jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Query the contact_me table
+      - name: Ping Supabase (database, auth, storage)
         env:
           SUPABASE_URL: https://fnhvbqjmbpmrhwvrhhvq.supabase.co
           # Public "anon" key, the same one already used in index.html
           SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZuaHZicWptYnBtcmh3dnJoaHZxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjkyNjQxNDQsImV4cCI6MjA4NDg0MDE0NH0.sUzNVcHDt6j4zs8Y1VOH6dmQVc0yVjPDb2GUhAf8Jys
         run: |
-          status=$(curl -s -o /dev/null -w "%{http_code}" \
-            "$SUPABASE_URL/rest/v1/contact_me?select=*&limit=1" \
-            -H "apikey: $SUPABASE_ANON_KEY" \
-            -H "Authorization: Bearer $SUPABASE_ANON_KEY")
-          echo "Supabase responded with HTTP $status"
-          # Any reply from the database counts as activity. Only fail the run
-          # (so GitHub emails you) if the project is unreachable or paused.
-          if [ "$status" = "000" ] || [ "$status" -ge 500 ]; then
-            echo "::error::Supabase did not respond normally (HTTP $status). The project may be paused."
+          ping() {
+            # "|| true" so an unreachable host is reported, not a bare curl error
+            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 "$SUPABASE_URL$1" \
+              -H "apikey: $SUPABASE_ANON_KEY" \
+              -H "Authorization: Bearer $SUPABASE_ANON_KEY" || true)
+            echo "$2: HTTP $code" >&2
+            echo "$code"
+          }
+
+          db=$(ping "/rest/v1/contact_me?select=*&limit=1" "Database")
+          auth=$(ping "/auth/v1/health" "Auth")
+          storage=$(ping "/storage/v1/bucket" "Storage")
+
+          if [ "$db" = "000" ]; then
+            echo "::error::Could not reach Supabase at all. The project is probably PAUSED (or deleted). Open https://supabase.com/dashboard and click Resume project."
             exit 1
           fi
+          if [ "$db" -ge 500 ]; then
+            echo "::error::Supabase database returned HTTP $db. The project may be pausing or having problems."
+            exit 1
+          fi
+          echo "Supabase is awake."
